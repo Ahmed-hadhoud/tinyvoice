@@ -1,0 +1,103 @@
+{
+  "name": "tinyvoice",
+  "productName": "TinyVoice",
+  "version": "1.0.0",
+  "description": "Ultra-lightweight offline voice dictation app for Windows, macOS, and Linux powered by Telegram TinyASR (with Egyptian Arabic ar-EG support).",
+  "main": "src/main.js",
+  "license": "GPL-3.0-or-later",
+  "author": "Ahmed-hadhoud",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux",
+    "dist": "electron-builder"
+  },
+  "dependencies": {
+    "uiohook-napi": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.ahmedhadhoud.tinyvoice",
+    "productName": "TinyVoice",
+    "npmRebuild": false,
+    "copyright": "Copyright © 2026 Ahmed-hadhoud (Powered by TinyASR GPL-3.0)",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "vendor/tinyasr/tinyasr.wasm",
+      "vendor/tinyasr/tinyasr-relaxed.wasm",
+      "vendor/tinyasr/LICENSE-TINYASR",
+      "package.json",
+      "LICENSE"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/tinyasr/tinyasr.wasm",
+        "to": "tinyasr/tinyasr.wasm"
+      },
+      {
+        "from": "vendor/tinyasr/tinyasr-relaxed.wasm",
+        "to": "tinyasr/tinyasr-relaxed.wasm"
+      }
+    ],
+    "asarUnpack": [
+      "**/node_modules/uiohook-napi/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TinyVoice"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.png",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "TinyVoice needs microphone access to transcribe your speech locally on-device."
+      },
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ]
+    },
+    "linux": {
+      "category": "Utility",
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64"]
+        }
+      ]
+    }
+  }
+}

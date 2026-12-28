@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ar">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:;" />
+<title>TinyVoice Overlay</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans Arabic", sans-serif;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 14px;
+  }
+
+  .pill {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 240px;
+    max-width: 540px;
+    padding: 11px 18px;
+    border-radius: 999px;
+    background: rgba(15, 18, 26, 0.90);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 12px 38px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    color: #f8fafc;
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+    transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .pill.visible {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  .pill.state-recording {
+    border-color: rgba(239, 68, 68, 0.55);
+    box-shadow: 0 12px 38px rgba(0, 0, 0, 0.52), 0 0 22px rgba(239, 68, 68, 0.22);
+  }
+
+  .pill.state-processing {
+    border-color: rgba(245, 158, 11, 0.55);
+    box-shadow: 0 12px 38px rgba(0, 0, 0, 0.52), 0 0 20px rgba(245, 158, 11, 0.18);
+  }
+
+  .pill.state-done {
+    border-color: rgba(16, 185, 129, 0.62);
+    box-shadow: 0 12px 38px rgba(0, 0, 0, 0.52), 0 0 22px rgba(16, 185, 129, 0.22);
+  }
+
+  .pill.state-downloading, .pill.state-ready {
+    border-color: rgba(56, 189, 248, 0.5);
+  }
+
+  .pill.state-error {
+    border-color: rgba(244, 63, 94, 0.65);
+  }
+
+  /* Left indicator */
+  .indicator {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dot-rec {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #ef4444;
+    box-shadow: 0 0 12px rgba(239, 68, 68, 0.9);
+    animation: pulse-rec 1.15s ease-in-out infinite;
+  }
+
+  @keyframes pulse-rec {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.28); opacity: 0.72; }
+  }
+
+  .spinner {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, 0.15);
+    border-top-color: #f59e0b;
+    animation: spin 0.7s linear infinite;
+  }
+
+  .pill.state-downloading .spinner {
+    border-top-color: #38bdf8;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  .icon-check {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #10b981;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  .icon-ready {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #38bdf8;
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+  }
+
+  .icon-err {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #f43f5e;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  /* Live waveform bars */
+  .wave {
+    display: none;
+    align-items: center;
+    gap: 3px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+  .pill.state-recording .wave {
+    display: flex;
+  }
+  .bar {
+    width: 3px;
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, #f87171, #ef4444);
+    transition: height 0.06s linear;
+  }
+
+  /* Center content */
+  .content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .top-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .title {
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .timer {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: #94a3b8;
+    display: none;
+  }
+  .pill.state-recording .timer {
+    display: inline;
+  }
+
+  .preview {
+    font-size: 12.5px;
+    color: #cbd5e1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 360px;
+    unicode-bidi: plaintext;
+    direction: auto;
+    display: none;
+  }
+  .preview.has-text {
+    display: block;
+  }
+
+  .progress-wrap {
+    width: 210px;
+    height: 5px;
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 4px;
+    display: none;
+  }
+  .pill.state-downloading .progress-wrap {
+    display: block;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #2563eb, #38bdf8);
+    transition: width 0.15s ease;
+  }
+
+  /* Right badge */
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 7px;
+    padding: 3px 8px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+  <div id="pill" class="pill state-ready">
+    <div id="indicator" class="indicator"><div class="icon-ready"></div></div>
+    <div class="wave" id="wave">
+      <div class="bar"></div>
+      <div class="bar"></div>
+      <div class="bar"></div>
+      <div class="bar"></div>
+      <div class="bar"></div>
+    </div>
+    <div class="content">
+      <div class="top-row">
+        <span id="title" class="title">TinyVoice</span>
+        <span id="timer" class="timer">0:00</span>
+      </div>
+      <div id="preview" class="preview"></div>
+      <div class="progress-wrap"><div id="progressFill" class="progress-fill"></div></div>
+    </div>
+    <div id="badge" class="badge">Ctrl + Win</div>
+  </div>
+  <script src="./overlay.js"></script>
+</body>
+</html>
