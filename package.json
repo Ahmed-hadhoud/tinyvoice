@@ -5,13 +5,13 @@
   "description": "Ultra-lightweight offline voice dictation app for Windows, macOS, and Linux powered by Telegram TinyASR (with Egyptian Arabic ar-EG support).",
   "main": "src/main.js",
   "license": "GPL-3.0-or-later",
-  "author": "Ahmed-hadhoud",
+  "author": "Ahmed-hadhoud <178739325+Ahmed-hadhoud@users.noreply.github.com>",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
-    "dist:linux": "electron-builder --linux",
-    "dist": "electron-builder"
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:linux": "electron-builder --linux --publish never",
+    "dist": "electron-builder --publish never"
   },
   "dependencies": {
     "uiohook-napi": "^1.5.4"
