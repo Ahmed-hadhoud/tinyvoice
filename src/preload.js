@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('tinyVoice', {
   getWasmBytes: () => ipcRenderer.invoke('get-wasm-bytes'),
   ensureSupportFiles: () => ipcRenderer.invoke('ensure-support-files'),
   ensureLanguageModel: (langCode) => ipcRenderer.invoke('ensure-language-model', langCode),
+  mergeDualWords: (arWords, enWords) => ipcRenderer.invoke('merge-dual-words', arWords, enWords),
   reportState: (stateObj) => ipcRenderer.send('state-changed', stateObj),
   submitTranscript: (text) => ipcRenderer.invoke('submit-transcript', text),
   hideOverlay: () => ipcRenderer.send('hide-overlay'),

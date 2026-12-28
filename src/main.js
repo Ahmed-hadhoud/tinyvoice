@@ -2,6 +2,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, screen, clipboard, nativeImage,
 const fs = require('fs');
 const path = require('path');
 const { LANGUAGES, SUPPORT_FILES, getLanguageInfo, ensureModelFile } = require('./models');
+const { mergeArabicAndEnglish, wordsToText } = require('./code-switch-merger');
 const { HotkeyManager } = require('./hotkey');
 const { copyAndPaste } = require('./paster');
 
@@ -17,7 +18,7 @@ let tray = null;
 let hotkeyManager = null;
 
 let config = {
-  lang: 'ar-EG',
+  lang: 'ar-EG+en',
   autoPaste: true,
   openAtLogin: false
 };
@@ -242,12 +243,22 @@ function setupIpc() {
   ipcMain.handle('ensure-language-model', async (_ev, langCode) => {
     const lang = getLanguageInfo(langCode || config.lang);
     const modelsDir = getModelsDir();
-    const bytes = await ensureModelFile(modelsDir, lang.file, (received, total) => {
+    const sendProg = (file) => (received, total) => {
       if (overlayWin && !overlayWin.isDestroyed()) {
-        overlayWin.webContents.send('download-progress', { file: lang.file, received, total });
+        overlayWin.webContents.send('download-progress', { file, received, total });
       }
-    });
-    return { lang, bytes };
+    };
+    const bytes = await ensureModelFile(modelsDir, lang.file, sendProg(lang.file));
+    let secondaryBytes = null;
+    if (lang.dual && lang.secondaryFile) {
+      secondaryBytes = await ensureModelFile(modelsDir, lang.secondaryFile, sendProg(lang.secondaryFile));
+    }
+    return { lang, bytes, secondaryBytes };
+  });
+
+  ipcMain.handle('merge-dual-words', (_ev, arWords, enWords) => {
+    const merged = mergeArabicAndEnglish(arWords, enWords);
+    return wordsToText(merged);
   });
 
   ipcMain.on('state-changed', (_ev, { state, text }) => {

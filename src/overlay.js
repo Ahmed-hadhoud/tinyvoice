@@ -7,19 +7,35 @@ const progressFillEl = document.getElementById('progressFill');
 const badgeEl = document.getElementById('badge');
 const waveBars = Array.from(document.querySelectorAll('#wave .bar'));
 
-let worker = null;
-let engineReady = false;
-let currentLang = 'ar-EG';
-let currentFile = 'ar.tzf';
-let hotkeyLabel = 'Ctrl + Win';
-const loadedModels = new Set();
+let chosenWasmBytes = null;
+let supportVadBytes = null;
+let supportParaBytes = null;
 
-let recording = null; // { stream, ctx, timerInt, startedAt }
-let state = 'booting'; // booting | downloading | ready | recording | processing | done | error
+let worker = null;
+let secondaryWorker = null;
+let engineReady = false;
+
+let currentLangCode = 'ar-EG+en';
+let activePrimaryLang = 'ar-EG';
+let activePrimaryFile = 'ar.tzf';
+let activeSecondaryLang = 'en';
+let activeSecondaryFile = 'en-ru-uk.tzf';
+let isDualMode = true;
+let hotkeyLabel = 'Ctrl + Win';
+
+const loadedPrimaryModels = new Set();
+const loadedSecondaryModels = new Set();
+
+let recording = null;
 let hideTimeout = null;
+
 let committedWords = [];
 let openWords = [];
 let tailWords = [];
+
+let secCommittedWords = [];
+let secOpenWords = [];
+let secTailWords = [];
 
 function clearHideTimer() {
   if (hideTimeout) {
@@ -49,7 +65,6 @@ function setIndicator(kind) {
 }
 
 function updateUI(nextState, { title, preview = '', badge = null, progress = null, autoHideMs = null } = {}) {
-  state = nextState;
   clearHideTimer();
   window.tinyVoice.showOverlay();
   pillEl.className = `pill visible state-${nextState}`;
@@ -161,68 +176,25 @@ function closeMic(rec) {
   try { rec.ctx.close(); } catch (_) {}
 }
 
-let modelLoadResolvers = {};
-let stopResolver = null;
+function createWorkerInstance(isSecondary) {
+  const w = new Worker('./asr-worker.js');
+  const loadResolvers = {};
+  let stopRes = null;
 
-function waitForModelLoad(file) {
-  return new Promise((resolve, reject) => {
-    modelLoadResolvers[file] = { resolve, reject };
-  });
-}
-
-async function ensureModelLoaded(langCode) {
-  const res = await window.tinyVoice.ensureLanguageModel(langCode);
-  currentLang = res.lang.code;
-  currentFile = res.lang.file;
-  if (!loadedModels.has(res.lang.file)) {
-    updateUI('downloading', {
-      title: `جاري تجهيز موديل ${res.lang.code === 'ar-EG' ? 'العربي المصري' : res.lang.code}...`,
-      badge: 'Loading',
-      progress: 100
-    });
-    const buf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength);
-    const p = waitForModelLoad(res.lang.file);
-    worker.postMessage({ type: 'load-model', file: res.lang.file, buf }, [buf]);
-    await p;
-    loadedModels.add(res.lang.file);
-  }
-  return res.lang;
-}
-
-async function bootEngine() {
-  try {
-    const cfg = await window.tinyVoice.getConfig();
-    currentLang = cfg.lang || 'ar-EG';
-    hotkeyLabel = cfg.hotkeyLabel || 'Ctrl + Win';
-
-    updateUI('downloading', {
-      title: 'جاري تشغيل TinyASR...',
-      badge: hotkeyLabel,
-      progress: 10
-    });
-
-    const wasmPack = await window.tinyVoice.getWasmBytes();
-    let chosenWasm = wasmPack.standard;
-    if (wasmPack.relaxed && WebAssembly.validate(wasmPack.relaxed)) {
-      chosenWasm = wasmPack.relaxed;
-    }
-
-    const support = await window.tinyVoice.ensureSupportFiles();
-
-    worker = new Worker('./asr-worker.js');
-    const readyPromise = new Promise((resolve, reject) => {
-      worker.onmessage = (ev) => {
-        const m = ev.data;
-        if (m.type === 'ready') {
-          resolve();
-        } else if (m.type === 'model-loaded') {
-          const r = modelLoadResolvers[m.file];
-          if (r) {
-            delete modelLoadResolvers[m.file];
-            r.resolve();
-          }
-        } else if (m.type === 'events') {
-          for (const e of m.ev) {
+  const readyPromise = new Promise((resolve, reject) => {
+    w.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.type === 'ready') {
+        resolve();
+      } else if (m.type === 'model-loaded') {
+        const r = loadResolvers[m.file];
+        if (r) {
+          delete loadResolvers[m.file];
+          r.resolve();
+        }
+      } else if (m.type === 'events') {
+        for (const e of m.ev) {
+          if (!isSecondary) {
             if (e.type === 'commit') {
               committedWords.push(...e.words);
               openWords = [];
@@ -235,52 +207,161 @@ async function bootEngine() {
               openWords = e.open || [];
               tailWords = e.tail || [];
             }
-          }
-          if (recording) {
-            const pv = getLivePreview();
-            if (pv) {
-              previewEl.textContent = pv;
-              previewEl.classList.add('has-text');
+          } else {
+            if (e.type === 'commit') {
+              secCommittedWords.push(...e.words);
+              secOpenWords = [];
+              secTailWords = [];
+            } else if (e.type === 'replace') {
+              secCommittedWords = [...e.words];
+              secOpenWords = [];
+              secTailWords = [];
+            } else if (e.type === 'partial') {
+              secOpenWords = e.open || [];
+              secTailWords = e.tail || [];
             }
           }
-        } else if (m.type === 'stopped') {
-          if (stopResolver) {
-            const fn = stopResolver;
-            stopResolver = null;
-            fn();
+        }
+        if (!isSecondary && recording) {
+          const pv = getLivePreview();
+          if (pv) {
+            previewEl.textContent = pv;
+            previewEl.classList.add('has-text');
           }
-        } else if (m.type === 'error') {
-          Object.values(modelLoadResolvers).forEach((r) => r.reject(new Error(m.text)));
-          modelLoadResolvers = {};
-          if (stopResolver) {
-            const fn = stopResolver;
-            stopResolver = null;
-            fn();
-          }
+        }
+      } else if (m.type === 'stopped') {
+        if (stopRes) {
+          const fn = stopRes;
+          stopRes = null;
+          fn();
+        }
+      } else if (m.type === 'error') {
+        Object.values(loadResolvers).forEach((r) => r.reject(new Error(m.text)));
+        for (const k of Object.keys(loadResolvers)) delete loadResolvers[k];
+        if (stopRes) {
+          const fn = stopRes;
+          stopRes = null;
+          fn();
+        }
+        if (!isSecondary) {
           updateUI('error', { title: 'خطأ في المحرك', preview: m.text, badge: 'Error', autoHideMs: 3500 });
         }
-      };
-      worker.onerror = (err) => reject(err);
+      }
+    };
+    w.onerror = (err) => reject(err);
+  });
+
+  const wasmBuf = chosenWasmBytes.buffer.slice(chosenWasmBytes.byteOffset, chosenWasmBytes.byteOffset + chosenWasmBytes.byteLength);
+  const vadBuf = supportVadBytes.buffer.slice(supportVadBytes.byteOffset, supportVadBytes.byteOffset + supportVadBytes.byteLength);
+  const paraBuf = supportParaBytes
+    ? supportParaBytes.buffer.slice(supportParaBytes.byteOffset, supportParaBytes.byteOffset + supportParaBytes.byteLength)
+    : null;
+
+  const transfers = [wasmBuf, vadBuf];
+  if (paraBuf) transfers.push(paraBuf);
+  w.postMessage({ type: 'init', wasm: wasmBuf, vad: vadBuf, para: paraBuf }, transfers);
+
+  return {
+    raw: w,
+    readyPromise,
+    loadModel(file, bytes) {
+      return new Promise((resolve, reject) => {
+        loadResolvers[file] = { resolve, reject };
+        const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        w.postMessage({ type: 'load-model', file, buf }, [buf]);
+      });
+    },
+    stopSession() {
+      return new Promise((resolve) => {
+        stopRes = resolve;
+        w.postMessage({ type: 'stop' });
+        setTimeout(() => {
+          if (stopRes) {
+            const fn = stopRes;
+            stopRes = null;
+            fn();
+          }
+        }, 8000);
+      });
+    }
+  };
+}
+
+function shortLangTag(code) {
+  if (code === 'ar-EG+en') return 'مصري + EN';
+  if (code === 'ar+en') return 'عربي + EN';
+  if (code === 'ar-EG') return 'مصري';
+  return code;
+}
+
+async function ensureModelLoaded(langCode) {
+  const res = await window.tinyVoice.ensureLanguageModel(langCode);
+  const info = res.lang;
+  currentLangCode = info.code;
+  isDualMode = Boolean(info.dual);
+  activePrimaryLang = info.primaryLang || info.code;
+  activePrimaryFile = info.file;
+  activeSecondaryLang = info.secondaryLang || 'en';
+  activeSecondaryFile = info.secondaryFile || null;
+
+  if (!loadedPrimaryModels.has(activePrimaryFile)) {
+    updateUI('downloading', {
+      title: `جاري تجهيز موديل ${shortLangTag(currentLangCode)}...`,
+      badge: 'Loading',
+      progress: isDualMode ? 50 : 100
+    });
+    await worker.loadModel(activePrimaryFile, res.bytes);
+    loadedPrimaryModels.add(activePrimaryFile);
+  }
+
+  if (isDualMode && activeSecondaryFile && res.secondaryBytes) {
+    if (!secondaryWorker) {
+      secondaryWorker = createWorkerInstance(true);
+      await secondaryWorker.readyPromise;
+    }
+    if (!loadedSecondaryModels.has(activeSecondaryFile)) {
+      updateUI('downloading', {
+        title: 'جاري تجهيز موديل الإنجليزي للدمج...',
+        badge: 'EN + AR',
+        progress: 90
+      });
+      await secondaryWorker.loadModel(activeSecondaryFile, res.secondaryBytes);
+      loadedSecondaryModels.add(activeSecondaryFile);
+    }
+  }
+
+  return info;
+}
+
+async function bootEngine() {
+  try {
+    const cfg = await window.tinyVoice.getConfig();
+    currentLangCode = cfg.lang || 'ar-EG+en';
+    hotkeyLabel = cfg.hotkeyLabel || 'Ctrl + Win';
+
+    updateUI('downloading', {
+      title: 'جاري تشغيل TinyASR...',
+      badge: hotkeyLabel,
+      progress: 10
     });
 
-    const wasmBuf = chosenWasm.buffer.slice(chosenWasm.byteOffset, chosenWasm.byteOffset + chosenWasm.byteLength);
-    const vadBuf = support.vad.buffer.slice(support.vad.byteOffset, support.vad.byteOffset + support.vad.byteLength);
-    const paraBuf = support.para
-      ? support.para.buffer.slice(support.para.byteOffset, support.para.byteOffset + support.para.byteLength)
-      : null;
+    const wasmPack = await window.tinyVoice.getWasmBytes();
+    chosenWasmBytes = wasmPack.relaxed && WebAssembly.validate(wasmPack.relaxed)
+      ? wasmPack.relaxed
+      : wasmPack.standard;
 
-    const transfers = [wasmBuf, vadBuf];
-    if (paraBuf) transfers.push(paraBuf);
+    const support = await window.tinyVoice.ensureSupportFiles();
+    supportVadBytes = support.vad;
+    supportParaBytes = support.para || null;
 
-    worker.postMessage({ type: 'init', wasm: wasmBuf, vad: vadBuf, para: paraBuf }, transfers);
-    await readyPromise;
+    worker = createWorkerInstance(false);
+    await worker.readyPromise;
 
-    // Pre-download & load the active language model (ar-EG by default)
-    await ensureModelLoaded(currentLang);
+    await ensureModelLoaded(currentLangCode);
     engineReady = true;
 
     updateUI('ready', {
-      title: `TinyVoice جاهز (${currentLang === 'ar-EG' ? 'مصري' : currentLang})`,
+      title: `TinyVoice جاهز (${shortLangTag(currentLangCode)})`,
       badge: hotkeyLabel,
       autoHideMs: 2800
     });
@@ -302,10 +383,13 @@ async function startRecording() {
   if (recording) return;
 
   try {
-    await ensureModelLoaded(currentLang);
+    await ensureModelLoaded(currentLangCode);
     committedWords = [];
     openWords = [];
     tailWords = [];
+    secCommittedWords = [];
+    secOpenWords = [];
+    secTailWords = [];
 
     let peak = 0;
     let heard = 0;
@@ -324,7 +408,6 @@ async function startRecording() {
       updateWave(sumSq / samples.length);
       heard += samples.length;
 
-      // Fallback from raw mic if OS returns silence (exact safety net from TinyASR)
       if (heard >= 2 * 16000 && peak < 0.001 && rawMode) {
         rawMode = false;
         heard = 0;
@@ -344,7 +427,13 @@ async function startRecording() {
           .catch(() => {});
       }
 
-      worker.postMessage({ type: 'audio', samples }, [samples.buffer]);
+      if (isDualMode && secondaryWorker) {
+        const copyForSec = samples.slice();
+        worker.raw.postMessage({ type: 'audio', samples }, [samples.buffer]);
+        secondaryWorker.raw.postMessage({ type: 'audio', samples: copyForSec }, [copyForSec.buffer]);
+      } else {
+        worker.raw.postMessage({ type: 'audio', samples }, [samples.buffer]);
+      }
     };
 
     const mic = await openMic(true, onChunk);
@@ -356,10 +445,13 @@ async function startRecording() {
     }, 500);
 
     recording = { ...mic, timerInt, startedAt, token: recToken };
-    worker.postMessage({ type: 'start', file: currentFile, lang: currentLang });
+    worker.raw.postMessage({ type: 'start', file: activePrimaryFile, lang: activePrimaryLang });
+    if (isDualMode && secondaryWorker) {
+      secondaryWorker.raw.postMessage({ type: 'start', file: activeSecondaryFile, lang: activeSecondaryLang });
+    }
 
     updateUI('recording', {
-      title: 'بيسجّل...',
+      title: isDualMode ? 'بيسجّل (مصري + EN)...' : 'بيسجّل...',
       preview: '',
       badge: `${hotkeyLabel} للإيقاف`
     });
@@ -381,26 +473,26 @@ async function stopRecording() {
   closeMic(rec);
 
   updateUI('processing', {
-    title: 'جاري التحويل...',
+    title: isDualMode ? 'جاري التحويل والدمج...' : 'جاري التحويل...',
     preview: getLivePreview(),
     badge: 'Working'
   });
 
-  await new Promise((resolve) => {
-    stopResolver = resolve;
-    worker.postMessage({ type: 'stop' });
-    // Safety timeout in case worker stalls
-    setTimeout(() => {
-      if (stopResolver) {
-        const fn = stopResolver;
-        stopResolver = null;
-        fn();
-      }
-    }, 8000);
-  });
+  if (isDualMode && secondaryWorker) {
+    await Promise.all([worker.stopSession(), secondaryWorker.stopSession()]);
+  } else {
+    await worker.stopSession();
+  }
 
-  const finalWords = committedWords.length > 0 ? committedWords : [...openWords, ...tailWords];
-  const finalText = wordsToText(finalWords);
+  const primaryFinal = committedWords.length > 0 ? committedWords : [...openWords, ...tailWords];
+  let finalText = '';
+
+  if (isDualMode && secondaryWorker) {
+    const secondaryFinal = secCommittedWords.length > 0 ? secCommittedWords : [...secOpenWords, ...secTailWords];
+    finalText = await window.tinyVoice.mergeDualWords(primaryFinal, secondaryFinal);
+  } else {
+    finalText = wordsToText(primaryFinal);
+  }
 
   if (!finalText) {
     updateUI('ready', {
@@ -427,7 +519,10 @@ function cancelRecording() {
   const rec = recording;
   recording = null;
   closeMic(rec);
-  worker.postMessage({ type: 'cancel' });
+  worker.raw.postMessage({ type: 'cancel' });
+  if (isDualMode && secondaryWorker) {
+    secondaryWorker.raw.postMessage({ type: 'cancel' });
+  }
   updateUI('ready', {
     title: 'تم إلغاء التسجيل',
     badge: 'Esc',
@@ -439,7 +534,11 @@ window.tinyVoice.onDownloadProgress(({ file, received, total }) => {
   const pct = total > 0 ? Math.round((received / total) * 100) : 0;
   const mbGot = (received / 1e6).toFixed(1);
   const mbTot = total > 0 ? (total / 1e6).toFixed(1) : '?';
-  const label = file.startsWith('ar') ? 'تحميل الموديل المصري' : `تحميل ${file}`;
+  const label = file.startsWith('ar')
+    ? 'تحميل الموديل المصري'
+    : file.startsWith('en')
+      ? 'تحميل الموديل الإنجليزي'
+      : `تحميل ${file}`;
   updateUI('downloading', {
     title: `${label}... ${pct}%`,
     preview: `${mbGot} / ${mbTot} MB`,
@@ -465,7 +564,7 @@ window.tinyVoice.onCommand(async (cmd) => {
     try {
       await ensureModelLoaded(cmd.lang);
       updateUI('ready', {
-        title: `اللغة: ${cmd.label || cmd.lang}`,
+        title: `اللغة: ${shortLangTag(cmd.lang)}`,
         badge: hotkeyLabel,
         autoHideMs: 2200
       });

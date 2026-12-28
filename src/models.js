@@ -10,7 +10,29 @@ const MIRRORS = [
 ];
 
 const LANGUAGES = [
-  { code: 'ar-EG', label: 'العربية (مصري) — Egyptian Arabic', file: 'ar.tzf', mb: 31.3, rtl: true },
+  {
+    code: 'ar-EG+en',
+    label: 'العربية (مصري) + English [مختلط]',
+    file: 'ar.tzf',
+    primaryLang: 'ar-EG',
+    secondaryFile: 'en-ru-uk.tzf',
+    secondaryLang: 'en',
+    dual: true,
+    mb: 64.7,
+    rtl: true
+  },
+  {
+    code: 'ar+en',
+    label: 'العربية (فصحى) + English [مختلط]',
+    file: 'ar.tzf',
+    primaryLang: 'ar',
+    secondaryFile: 'en-ru-uk.tzf',
+    secondaryLang: 'en',
+    dual: true,
+    mb: 64.7,
+    rtl: true
+  },
+  { code: 'ar-EG', label: 'العربية (مصري فقط) — Egyptian Arabic', file: 'ar.tzf', mb: 31.3, rtl: true },
   { code: 'ar', label: 'العربية (فصحى) — Standard Arabic', file: 'ar.tzf', mb: 31.3, rtl: true },
   { code: 'ar-Gulf', label: 'العربية (خليجي) — Gulf Arabic', file: 'ar.tzf', mb: 31.3, rtl: true },
   { code: 'ar-Levantine', label: 'العربية (شامي) — Levantine Arabic', file: 'ar.tzf', mb: 31.3, rtl: true },

@@ -1,7 +1,7 @@
 {
   "name": "tinyvoice",
   "productName": "TinyVoice",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Ultra-lightweight offline voice dictation app for Windows, macOS, and Linux powered by Telegram TinyASR (with Egyptian Arabic ar-EG support).",
   "main": "src/main.js",
   "license": "GPL-3.0-or-later",
