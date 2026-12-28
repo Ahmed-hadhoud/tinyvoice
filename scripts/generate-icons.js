@@ -131,13 +131,14 @@ function makeIco(pngBuffers, sizes) {
 const outDir = path.join(__dirname, '..', 'assets');
 fs.mkdirSync(outDir, { recursive: true });
 
-// Main app icon (deep indigo -> electric cyan)
+// Main app icon (deep indigo -> electric cyan) — 512x512 required for macOS .icns
+const app512 = drawIcon(512, [37, 99, 235], [14, 165, 233]);
 const app256 = drawIcon(256, [37, 99, 235], [14, 165, 233]);
 const app64 = drawIcon(64, [37, 99, 235], [14, 165, 233]);
 const app32 = drawIcon(32, [37, 99, 235], [14, 165, 233]);
 const app16 = drawIcon(16, [37, 99, 235], [14, 165, 233]);
 
-fs.writeFileSync(path.join(outDir, 'icon.png'), app256);
+fs.writeFileSync(path.join(outDir, 'icon.png'), app512);
 fs.writeFileSync(path.join(outDir, 'icon.ico'), makeIco([app16, app32, app64, app256], [16, 32, 64, 256]));
 
 // Status tray icons (32x32 crisp for HiDPI)
